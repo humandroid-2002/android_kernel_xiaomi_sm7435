@@ -69,6 +69,113 @@ out:
 	return ret < 0 ? ret : dst - (end - size);
 }
 
+#if defined(CONFIG_BOOTCONFIG_HWC_IS_PRODUCT_SKU)
+static bool __init cmdline_param_value(const char *key, const char **value,
+				       size_t *value_len)
+{
+	const char *p = boot_command_line;
+	size_t key_len = strlen(key);
+
+	while (p && *p) {
+		const char *end;
+
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (!*p)
+			break;
+
+		end = p;
+		while (*end && *end != ' ' && *end != '\t')
+			end++;
+
+		if ((size_t)(end - p) > key_len && !strncmp(p, key, key_len) &&
+		    p[key_len] == '=') {
+			*value = p + key_len + 1;
+			*value_len = end - *value;
+			return true;
+		}
+
+		p = end;
+	}
+
+	return false;
+}
+
+static bool __init cmdline_value_has_aosp_marker(const char *value, size_t len)
+{
+	static const char * const markers[] = {
+		"lineage", "aosp", "zeroone", "lunaris", "crdroid",
+		"evolution", "rising", "pixel", "aosip", "nameless",
+		"official", "unofficial",
+	};
+	size_t i, j, digits;
+
+	for (i = 0; i < ARRAY_SIZE(markers); i++) {
+		size_t marker_len = strlen(markers[i]);
+
+		for (j = 0; j + marker_len <= len; j++) {
+			if (!strncasecmp(value + j, markers[i], marker_len))
+				return true;
+		}
+	}
+
+	if (!len || value[0] < '0' || value[0] > '9')
+		return false;
+
+	i = 0;
+	while (i < len && value[i] >= '0' && value[i] <= '9')
+		i++;
+	if (i >= len || value[i] != '.')
+		return false;
+	i++;
+
+	digits = 0;
+	while (i < len && value[i] >= '0' && value[i] <= '9') {
+		i++;
+		digits++;
+	}
+	if (!digits || i >= len || value[i] != '-')
+		return false;
+	i++;
+
+	digits = 0;
+	while (digits < 8 && i < len && value[i] >= '0' && value[i] <= '9') {
+		i++;
+		digits++;
+	}
+
+	return digits == 8;
+}
+
+static bool __init hwc_override_needed(void)
+{
+	static const char * const fingerprint_keys[] = {
+		"bootinfo.fingerprint",
+		"swinfo.fingerprint",
+		"mtdoops.fingerprint",
+	};
+	const char *value;
+	size_t value_len;
+	int i;
+
+	if (cmdline_param_value("androidboot.hwc_is_product_sku",
+				&value, &value_len) && value_len == 1) {
+		if (value[0] == '1')
+			return true;
+		if (value[0] == '0')
+			return false;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(fingerprint_keys); i++) {
+		if (cmdline_param_value(fingerprint_keys[i], &value, &value_len) &&
+		    cmdline_value_has_aosp_marker(value, value_len))
+			return true;
+	}
+
+	return false;
+}
+#endif
+
 static int __init proc_boot_config_init(void)
 {
 	int len;
@@ -97,46 +204,48 @@ static int __init proc_boot_config_init(void)
 		}
 
 #if defined(CONFIG_BOOTCONFIG_HWC_IS_PRODUCT_SKU)
-		hwc_line = strstr(saved_boot_config, HWC_KEY);
-		if (!hwc_line)
-			goto skip;
+		if (hwc_override_needed()) {
+			hwc_line = strstr(saved_boot_config, HWC_KEY);
+			if (!hwc_line)
+				goto skip;
 
-		hwc_quote_start = strchr(hwc_line, '"');
-		if (!hwc_quote_start)
-			goto skip;
-		hwc_quote_start++;
-		hwc_quote_end = strchr(hwc_quote_start, '"');
-		if (!hwc_quote_end || hwc_quote_end <= hwc_quote_start)
-			goto skip;
+			hwc_quote_start = strchr(hwc_line, '"');
+			if (!hwc_quote_start)
+				goto skip;
+			hwc_quote_start++;
+			hwc_quote_end = strchr(hwc_quote_start, '"');
+			if (!hwc_quote_end || hwc_quote_end <= hwc_quote_start)
+				goto skip;
 
-		hwc_len = hwc_quote_end - hwc_quote_start;
-		if (hwc_len >= sizeof(hwc_value))
-			hwc_len = sizeof(hwc_value) - 1;
-		strncpy(hwc_value, hwc_quote_start, hwc_len);
-		hwc_value[hwc_len] = '\0';
-		if (!hwc_value[0])
-			goto skip;
+			hwc_len = hwc_quote_end - hwc_quote_start;
+			if (hwc_len >= sizeof(hwc_value))
+				hwc_len = sizeof(hwc_value) - 1;
+			strncpy(hwc_value, hwc_quote_start, hwc_len);
+			hwc_value[hwc_len] = '\0';
+			if (!hwc_value[0])
+				goto skip;
 
-		sku_line = strstr(saved_boot_config, SKU_KEY);
-		if (!sku_line)
-			goto skip;
+			sku_line = strstr(saved_boot_config, SKU_KEY);
+			if (!sku_line)
+				goto skip;
 
-		sku_quote_start = strchr(sku_line, '"');
-		if (!sku_quote_start)
-			goto skip;
-		sku_quote_start++;
-		sku_quote_end = strchr(sku_quote_start, '"');
-		if (!sku_quote_end || sku_quote_end <= sku_quote_start)
-			goto skip;
+			sku_quote_start = strchr(sku_line, '"');
+			if (!sku_quote_start)
+				goto skip;
+			sku_quote_start++;
+			sku_quote_end = strchr(sku_quote_start, '"');
+			if (!sku_quote_end || sku_quote_end <= sku_quote_start)
+				goto skip;
 
-		sku_old_len = sku_quote_end - sku_quote_start;
-		sku_new_len = strlen(hwc_value);
-		if (sku_new_len <= sku_old_len) {
-			memmove(sku_quote_start + sku_new_len, sku_quote_end,
-				strlen(sku_quote_end) + 1);
-			memcpy(sku_quote_start, hwc_value, sku_new_len);
-		} else {
-			memcpy(sku_quote_start, hwc_value, sku_old_len);
+			sku_old_len = sku_quote_end - sku_quote_start;
+			sku_new_len = strlen(hwc_value);
+			if (sku_new_len <= sku_old_len) {
+				memmove(sku_quote_start + sku_new_len, sku_quote_end,
+					strlen(sku_quote_end) + 1);
+				memcpy(sku_quote_start, hwc_value, sku_new_len);
+			} else {
+				memcpy(sku_quote_start, hwc_value, sku_old_len);
+			}
 		}
 #endif
 	skip:;
