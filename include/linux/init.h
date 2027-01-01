@@ -149,6 +149,10 @@ extern char *saved_command_line;
 extern unsigned int saved_command_line_len;
 extern unsigned int reset_devices;
 
+#if defined(CONFIG_BOOTCONFIG_HWC_IS_PRODUCT_SKU)
+bool hwc_is_aosp_rom(void);
+#endif
+
 /* used by init/main.c */
 void setup_arch(char **);
 void prepare_namespace(void);

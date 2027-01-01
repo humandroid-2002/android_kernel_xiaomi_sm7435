@@ -8,9 +8,20 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/bootconfig.h>
+#include <linux/export.h>
 #include <linux/slab.h>
 
 static char *saved_boot_config;
+
+#if defined(CONFIG_BOOTCONFIG_HWC_IS_PRODUCT_SKU)
+static bool hwc_aosp_rom;
+
+bool hwc_is_aosp_rom(void)
+{
+	return hwc_aosp_rom;
+}
+EXPORT_SYMBOL_GPL(hwc_is_aosp_rom);
+#endif
 
 static int boot_config_proc_show(struct seq_file *m, void *v)
 {
@@ -106,7 +117,8 @@ static bool __init cmdline_value_has_aosp_marker(const char *value, size_t len)
 	static const char * const markers[] = {
 		"lineage", "aosp", "zeroone", "lunaris", "crdroid",
 		"evolution", "rising", "pixel", "aosip", "nameless",
-		"official", "unofficial",
+		"halcyon", "resurrected", "remix", "official", "unofficial",
+		"coloros", "gwen",
 	};
 	size_t i, j, digits;
 
@@ -157,6 +169,7 @@ static bool __init hwc_override_needed(void)
 	const char *value;
 	size_t value_len;
 	int i;
+	bool has_fingerprint = false;
 
 	if (cmdline_param_value("androidboot.hwc_is_product_sku",
 				&value, &value_len) && value_len == 1) {
@@ -167,12 +180,15 @@ static bool __init hwc_override_needed(void)
 	}
 
 	for (i = 0; i < ARRAY_SIZE(fingerprint_keys); i++) {
-		if (cmdline_param_value(fingerprint_keys[i], &value, &value_len) &&
-		    cmdline_value_has_aosp_marker(value, value_len))
-			return true;
+		if (cmdline_param_value(fingerprint_keys[i], &value, &value_len)) {
+			if (value_len)
+				has_fingerprint = true;
+			if (cmdline_value_has_aosp_marker(value, value_len))
+				return true;
+		}
 	}
 
-	return false;
+	return !has_fingerprint;
 }
 #endif
 
@@ -186,6 +202,10 @@ static int __init proc_boot_config_init(void)
 	char *hwc_line, *hwc_quote_start, *hwc_quote_end;
 	char *sku_line, *sku_quote_start, *sku_quote_end;
 	size_t hwc_len, sku_old_len, sku_new_len;
+#endif
+
+#if defined(CONFIG_BOOTCONFIG_HWC_IS_PRODUCT_SKU)
+	hwc_aosp_rom = hwc_override_needed();
 #endif
 
 	len = copy_xbc_key_value_list(NULL, 0);
@@ -204,7 +224,7 @@ static int __init proc_boot_config_init(void)
 		}
 
 #if defined(CONFIG_BOOTCONFIG_HWC_IS_PRODUCT_SKU)
-		if (hwc_override_needed()) {
+		if (hwc_aosp_rom) {
 			hwc_line = strstr(saved_boot_config, HWC_KEY);
 			if (!hwc_line)
 				goto skip;
